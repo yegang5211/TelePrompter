@@ -2,13 +2,24 @@
 
 一个面向**手机口播视频录制**的提词器。录制时，半透明提词层悬浮在你自己的相机画面上方供跟读，**文字只显示在你屏幕上，不会录进视频**；语音识别会监听你的朗读，文稿自动高亮、滚动跟随，帮你避免忘词。
 
-> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.4.1），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
+> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.5.0），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
+>
+> GitHub 仓库：<https://github.com/yegang5211/TelePrompter> · 更新清单：<https://github.com/yegang5211/TelePrompter/releases/latest/download/update.json>
 
 ---
 
 ## 更新日志
 
-### v1.4.1（本次）
+### v1.5.0（本次）
+- **首页顶部版本号**：「随行提词」标题右侧用小字显示当前版本号（`v1.5.0`）。
+- **应用内自动检查更新（人工确认）**：
+  - 打开应用 / 回到前台时自动请求 GitHub Releases 的 `update.json`（10 分钟节流）；发现 `versionCode` 更大时弹窗提示新版本与更新说明；
+  - 只有点击「立即更新」才开始下载 APK（显示下载进度，可取消）；下载完成后校验 SHA256，并调起 Android 系统安装确认；
+  - 系统未允许「安装未知应用」时引导去设置授权，返回后自动继续调起安装；
+  - 设置页新增「关于与更新」，显示当前版本，并可手动「检查更新」。
+- **GitHub 发布自动化**：新增 `skills/release-github/scripts/publish_release.sh`，一键把 APK 和 `update.json` 发布到 GitHub Releases；详见 `skills/release-github/SKILL.md`。
+
+### v1.4.1
 - **修复"提词前进速度与说话速度不一致"**：
   - 移除固定 4 字/秒的"匀速保底滚动"——它会在停顿/慢速时自己往前冲，一旦冲超识别再也追不回来；
   - 识别引擎同一 partial 重复回调不再重复发事件，`ScriptFollower` 对相同文本不重复推进；
@@ -47,6 +58,7 @@
 | 美颜补光 | 可调补光/亮度与美颜磨皮（录制页实时微调 + 设置页持久化），GL 管线同时作用于预览与录制视频 |
 | 语音跟随 | 内置离线语音识别实时转写 + LCS 对齐，说话才走/停顿即停，当前朗读处高亮并随语速连续平滑滚动 |
 | 文稿管理 | 新建、编辑、删除文稿；支持 `.txt` / `.md` / `.docx` 文件导入（系统文件选择器 SAF） |
+| 版本与更新 | 首页显示版本号；自动检查 GitHub 新版本，人工确认后下载并安装（SHA256 校验 + 系统安装确认） |
 | 提词设置 | 字号、透明度、行距、镜像文字、高亮开关、自动滚动开关、补光/美颜强度 |
 | 手动兜底 | 可用手指上下拖动提词区微调位置；点"重头"回到开头 |
 
@@ -105,23 +117,31 @@ TelePrompter/
 │           │   ├── CameraController.kt         # CameraX 预览与录制、曝光补偿
 │           │   ├── BeautyEffect.kt             # GL 美颜/补光 CameraEffect（预览+录制同步生效）
 │           │   └── VideoStore.kt               # 存相册「视频 / TelePrompter」并回传保存位置
+│           ├── update/
+│           │   ├── AppUpdater.kt               # update.json 拉取、版本比较、APK 下载与 SHA256 校验
+│           │   └── UpdateViewModel.kt          # 更新状态机（检查/确认/下载/安装）
 │           ├── ui/
 │           │   ├── components/PromptView.kt    # 提词显示层（高亮 + 滚动）
 │           │   ├── home/HomeScreen.kt          # 文稿列表
 │           │   ├── editor/EditorScreen.kt      # 文稿编辑
 │           │   ├── record/RecordScreen.kt      # 录制页
 │           │   ├── record/RecordViewModel.kt   # 录制 + 识别 + 跟随的状态中枢
-│           │   ├── settings/SettingsScreen.kt  # 设置页
+│           │   ├── settings/SettingsScreen.kt  # 设置页（含版本/检查更新）
+│           │   ├── update/UpdateHost.kt        # 更新弹窗 + 系统安装确认
 │           │   ├── navigation/AppNav.kt        # 导航
 │           │   └── theme/Theme.kt              # Material3 主题
 │           └── util/Permissions.kt             # 权限申请
 ├── signing/
 │   ├── release.jks                     # 发布密钥（勿删：删了新包无法覆盖安装）
 │   └── keystore.properties             # 别名与口令，build_apk.sh 读取
-├── release/                            # 签名好的 APK 产物（当前 v1.4.1）
+├── release/                            # 签名好的 APK 产物（当前 v1.5.0）
+├── release-notes/                      # 各版本 GitHub Release 更新说明
 ├── skills/build-apk/
 │   ├── SKILL.md                        # 出包流程说明
 │   └── scripts/                        # build_apk.sh + install_apk.sh + ensure_gradle/sdk/network.py
+├── skills/release-github/
+│   ├── SKILL.md                        # GitHub Release 发布说明
+│   └── scripts/publish_release.sh      # 上传 APK + update.json 并校验
 ├── gradle/wrapper/                     # Gradle 8.7 wrapper（gradle-wrapper.jar / .properties）
 ├── gradlew / gradlew.bat
 ├── build.gradle.kts                    # 根构建脚本：AGP 8.5.2 / Kotlin 1.9.24
@@ -147,7 +167,21 @@ TelePrompter/
 
 ---
 
-## 五、已知限制与注意事项
+## 五、自动更新说明
+
+- 清单地址（`UpdateManifest.URL`）：`https://github.com/yegang5211/TelePrompter/releases/latest/download/update.json`
+- 应用启动 / 回到前台时检查；发现更新后弹窗询问，不会静默下载或安装。用户点击「立即更新」后下载 `apk.url`、校验 `apk.sha256`，再调起系统安装器，由系统再次确认安装。
+- 发布新版本：
+  1. 递增 `app/build.gradle.kts` 的 `versionCode` 和 `versionName`；
+  2. 在 `release-notes/v<version>.md` 写更新说明；
+  3. `bash skills/build-apk/scripts/build_apk.sh` 构建；
+  4. `git add -A && git commit -m "release v<version>" && git push origin main`；
+  5. `bash skills/release-github/scripts/publish_release.sh`（自动上传 APK + `update.json` 并校验线上清单）。
+- GitHub 仓库不包含 `signing/`（签名密钥）、`release/`（本地 APK）以及 `app/src/main/assets/asr/*.onnx`（227MB 模型超过 GitHub 普通仓库单文件 100MB 限制）；发布用的 APK 已内置模型，本机构建请保留原 `assets/asr/` 文件。**不要删除或泄露 `signing/release.jks`**，否则已安装用户无法覆盖升级。
+
+---
+
+## 六、已知限制与注意事项
 
 1. **语音识别完全离线（v1.1 起）**：已内置 sherpa-onnx 中文流式识别模型（`assets/asr/`），**不依赖系统语音服务**，任何国产 Rom 都能用。代价是安装包较大（约 291MB，其中模型约 237MB）。`SystemSpeechEngine` 保留为备用实现，可通过 `RecognitionEngineFactory` 切换。
 2. **识别准确率受环境影响**：安静环境、普通话、正常语速效果最佳。算法对漏字错字有容错，但极端噪声下跟随可能偏移，可点"重头"重置或手动微调。
@@ -157,7 +191,7 @@ TelePrompter/
 
 ---
 
-## 六、可扩展方向
+## 七、可扩展方向
 
 - 接入离线 ASR（sherpa-onnx / Whisper）实现完全离线、更高准确率
 - 增加蓝牙翻页器/音量键控制滚动
@@ -167,7 +201,7 @@ TelePrompter/
 
 ---
 
-## 七、技术栈
+## 八、技术栈
 
 Kotlin · Jetpack Compose · Material 3 · CameraX · Android SpeechRecognizer · DataStore · Navigation Compose · 协程
 
