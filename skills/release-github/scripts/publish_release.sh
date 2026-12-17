@@ -68,8 +68,14 @@ if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
   die "工作区有未提交的改动，请先 git commit 再发布"
 fi
 if git -C "$ROOT" remote get-url origin >/dev/null 2>&1; then
-  say "[git] 推送当前提交到 origin/main…"
-  git -C "$ROOT" push origin HEAD:main
+  git -C "$ROOT" fetch origin main --quiet 2>/dev/null || true
+  AHEAD="$(git -C "$ROOT" rev-list --count origin/main..HEAD 2>/dev/null || echo 1)"
+  if [[ "$AHEAD" != "0" ]]; then
+    say "[git] 推送 $AHEAD 个提交到 origin/main…"
+    git -C "$ROOT" push origin HEAD:main
+  else
+    say "[git] origin/main 已是当前提交"
+  fi
 else
   die "未配置 origin 远端"
 fi
