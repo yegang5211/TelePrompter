@@ -127,7 +127,7 @@ PY
 API="https://api.github.com/repos/$REPO"
 AUTH="Authorization: token $TOKEN"
 
-MAKE_PAYLOAD="$WORK/payload.json" \
+export MAKE_PAYLOAD="$WORK/payload.json"
 RELEASE_NAME="随行提词 $TAG" NAME="$RELEASE_NAME" BODY="$NOTES" TAG="$TAG" \
 "$PY" - <<'PY'
 import json, os
