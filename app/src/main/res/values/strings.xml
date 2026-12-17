@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">随行提词</string>
+    <string name="nav_scripts">文稿</string>
+    <string name="nav_record">录制</string>
+    <string name="nav_settings">设置</string>
+</resources>

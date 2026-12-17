@@ -1,0 +1,20 @@
+# Gradle / Android build outputs
+.gradle/
+app/build/
+build/
+local.properties
+*.iml
+.idea/
+.mimocode/
+
+# Signing secrets (never commit)
+signing/
+*.jks
+*.keystore
+keystore.properties
+
+# Local APK artifacts (published as GitHub Release assets instead)
+release/
+
+# ASR ONNX models exceed GitHub's per-file limit; the release APK bundles them
+app/src/main/assets/asr/*.onnx
