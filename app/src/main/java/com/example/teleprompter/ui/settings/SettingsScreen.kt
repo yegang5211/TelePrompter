@@ -126,7 +126,7 @@ fun SettingsScreen(store: SettingsStore, onCheckUpdate: () -> Unit = {}) {
                 }
             }
             Text(
-                "有新版本时打开应用会自动提醒；点击“立即更新”后才下载安装，系统安装前还会再次由你确认。",
+                "应用在前台时自动检查新版本，发现后自动下载并自动打开系统安装页；Android 系统会要求你最后确认一次「安装」。录制过程中不会弹出更新。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(0.6f),
                 modifier = Modifier.padding(top = 4.dp)
@@ -134,7 +134,7 @@ fun SettingsScreen(store: SettingsStore, onCheckUpdate: () -> Unit = {}) {
 
             Text(
                 "说明：录制时，提词文字只显示在你自己的屏幕上，不会被录进视频。" +
-                    "语音识别依赖系统识别服务，建议在安静环境下使用；如需完全离线，可替换识别引擎实现。",
+                    "语音识别使用内置离线模型，建议在安静环境下使用。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(0.6f),
                 modifier = Modifier.padding(top = 24.dp)

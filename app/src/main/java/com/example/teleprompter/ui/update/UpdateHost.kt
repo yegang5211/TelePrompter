@@ -32,18 +32,26 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.teleprompter.BuildConfig
 import com.example.teleprompter.update.UpdateUiState
 import com.example.teleprompter.update.UpdateViewModel
+import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * 应用内更新弹窗宿主：自动检查新版本 → 弹窗通知 → 用户确认后下载 → 调起系统安装确认。
- * 不对自动更新静默下载/安装，是否更新完全由用户点击决定。
+ * 自动更新宿主：
+ * - 应用在前台时自动检查（启动/回到前台 + 每 10 分钟一次）
+ * - 发现新版本后自动下载（无需点“立即更新”）
+ * - 下载完成且已授权时自动调起系统安装页；Android 系统仍会要求用户最后点一次「安装」
+ * - 正在录制页时不弹更新界面、不强行切走；离开录制页后再继续自动安装
  */
 @Composable
-fun UpdateHost(viewModel: UpdateViewModel) {
+fun UpdateHost(viewModel: UpdateViewModel, updatesAllowed: Boolean) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.state.collectAsState()
     var canInstall by remember { mutableStateOf(canRequestInstall(context)) }
+    var resumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var settingsOpenedForVersion by remember { mutableStateOf(-1) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { msg ->
@@ -51,139 +59,135 @@ fun UpdateHost(viewModel: UpdateViewModel) {
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, updatesAllowed) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                canInstall = canRequestInstall(context)
-                viewModel.checkForUpdates()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    resumed = true
+                    canInstall = canRequestInstall(context)
+                    if (updatesAllowed) viewModel.checkForUpdates()
+                }
+                Lifecycle.Event.ON_PAUSE -> resumed = false
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(updatesAllowed) {
+        if (!updatesAllowed) return@LaunchedEffect
         viewModel.checkForUpdates()
+        while (true) {
+            delay(AUTO_CHECK_INTERVAL_MS)
+            viewModel.checkForUpdates()
+        }
     }
 
-    when (val s = state) {
-        is UpdateUiState.Available -> {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismiss() },
-                title = { Text("发现新版本 v${s.info.versionName}") },
-                text = {
-                    Column {
-                        Text(
-                            "当前版本 v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(0.6f)
-                        )
-                        if (s.info.notes.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(s.info.notes)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text("是否现在下载并安装？")
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.downloadAndInstall() }) {
-                        Text("立即更新")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismiss() }) {
-                        Text("稍后")
-                    }
+    if (updatesAllowed) {
+        when (val s = state) {
+            is UpdateUiState.Downloading -> {
+                val fraction = if (s.total > 0) {
+                    (s.received.toFloat() / s.total.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
                 }
-            )
-        }
-
-        is UpdateUiState.Downloading -> {
-            val fraction = if (s.total > 0) {
-                (s.received.toFloat() / s.total.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("正在下载更新 v${s.info.versionName}") },
-                text = {
-                    Column {
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            if (s.total > 0) "${formatBytes(s.received)} / ${formatBytes(s.total)}"
-                            else "已下载 ${formatBytes(s.received)}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "下载完成后会调起系统安装确认",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(0.6f)
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.cancelDownload() }) {
-                        Text("取消")
-                    }
-                }
-            )
-        }
-
-        is UpdateUiState.DownloadFailed -> {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismiss() },
-                title = { Text("更新失败") },
-                text = { Text(s.message) },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.downloadAndInstall() }) {
-                        Text("重试")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismiss() }) {
-                        Text("取消")
-                    }
-                }
-            )
-        }
-
-        is UpdateUiState.ReadyToInstall -> {
-            if (canInstall) {
-                LaunchedEffect(s.info.versionCode, canInstall) {
-                    startApkInstaller(context, s.file)
-                    viewModel.markInstallPrompted()
-                }
-            } else {
                 AlertDialog(
-                    onDismissRequest = { viewModel.dismiss() },
-                    title = { Text("需要允许安装应用") },
+                    onDismissRequest = {},
+                    title = { Text("正在自动下载新版本 v${s.info.versionName}") },
                     text = {
-                        Text("新版本已下载完成。请在系统设置中允许「随行提词」安装未知应用，返回后会继续调起系统安装确认。")
+                        Column {
+                            Text(
+                                "检测到新版本，正在自动下载并准备安装（约 ${formatBytes(s.total.coerceAtLeast(s.info.apkSize))}）。",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                if (s.total > 0) "${formatBytes(s.received)} / ${formatBytes(s.total)}"
+                                else "已下载 ${formatBytes(s.received)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "下载完成后会自动打开系统安装页；Android 系统会要求你最后确认一次「安装」。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(0.6f)
+                            )
+                        }
                     },
                     confirmButton = {
-                        TextButton(onClick = { openUnknownSourcesSettings(context) }) {
-                            Text("去设置")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { viewModel.dismiss() }) {
+                        TextButton(onClick = { viewModel.cancelDownload() }) {
                             Text("取消")
                         }
                     }
                 )
             }
-        }
 
-        else -> Unit
+            is UpdateUiState.DownloadFailed -> {
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissFailure() },
+                    title = { Text("自动更新失败") },
+                    text = { Text(s.message) },
+                    confirmButton = {
+                        TextButton(onClick = { viewModel.retryDownload() }) {
+                            Text("重试")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.dismissFailure() }) {
+                            Text("取消")
+                        }
+                    }
+                )
+            }
+
+            is UpdateUiState.ReadyToInstall -> {
+                if (canInstall && resumed) {
+                    // 必须在前台才调起系统安装页；若下载完成时在后台，回到前台后自动继续
+                    LaunchedEffect(s.info.versionCode, s.file.absolutePath, canInstall, resumed) {
+                        if (startApkInstaller(context, s.file)) {
+                            viewModel.markInstallPrompted()
+                        }
+                    }
+                } else if (!canInstall && resumed) {
+                    // 自动打开“允许安装未知应用”页面，用户授权返回后自动继续安装
+                    LaunchedEffect(s.info.versionCode, resumed) {
+                        if (settingsOpenedForVersion != s.info.versionCode) {
+                            settingsOpenedForVersion = s.info.versionCode
+                            openUnknownSourcesSettings(context)
+                        }
+                    }
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("需要允许安装应用") },
+                        text = {
+                            Text("新版本 v${s.info.versionName} 已自动下载完成。请在系统设置中允许「随行提词」安装未知应用，返回后会继续自动打开系统安装页。")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { openUnknownSourcesSettings(context) }) {
+                                Text("去设置")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { viewModel.markInstallPrompted() }) {
+                                Text("取消")
+                            }
+                        }
+                    )
+                }
+            }
+
+            else -> Unit
+        }
     }
 }
+
+private const val AUTO_CHECK_INTERVAL_MS = 10 * 60 * 1000L
 
 private fun canRequestInstall(context: Context): Boolean =
     context.packageManager.canRequestPackageInstalls()
@@ -200,16 +204,18 @@ private fun openUnknownSourcesSettings(context: Context) {
     }
 }
 
-private fun startApkInstaller(context: Context, file: File) {
-    try {
+private fun startApkInstaller(context: Context, file: File): Boolean {
+    return try {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(intent)
+        true
     } catch (e: Exception) {
         Toast.makeText(context, "调起安装失败：${e.message}", Toast.LENGTH_LONG).show()
+        false
     }
 }
 

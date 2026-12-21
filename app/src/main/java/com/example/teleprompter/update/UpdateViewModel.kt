@@ -18,7 +18,6 @@ import java.io.File
 sealed interface UpdateUiState {
     data object Idle : UpdateUiState
     data object Checking : UpdateUiState
-    data class Available(val info: UpdateInfo) : UpdateUiState
     data class Downloading(val info: UpdateInfo, val received: Long, val total: Long) : UpdateUiState
     data class ReadyToInstall(val info: UpdateInfo, val file: File) : UpdateUiState
     data class DownloadFailed(val info: UpdateInfo, val message: String) : UpdateUiState
@@ -33,19 +32,19 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
-    private var dismissedVersionCode = -1
+    /** 本进程内已取消/已调起安装的版本，避免自动检查立刻重复触发 */
+    private var skippedVersionCode = -1
     private var lastCheckAt = 0L
 
     /**
-     * 检查 GitHub 最新版本。
-     * @param force 手动点击“检查更新”时忽略节流与“稍后”屏蔽
+     * 自动检查 GitHub 最新版本；发现新版本后直接开始下载，不再询问"是否更新"。
+     * @param force 手动点击“检查更新”时忽略节流与取消记录
      * @param notifyResult 手动检查时用 Toast 告知“已是最新版本/检查失败”
      */
     fun checkForUpdates(force: Boolean = false, notifyResult: Boolean = false) {
         val current = _state.value
         if (current is UpdateUiState.Downloading || current is UpdateUiState.ReadyToInstall) return
-        if (checkJob?.isActive == true) return
-        if (!force && current !is UpdateUiState.Idle) return
+        if (downloadJob?.isActive == true || checkJob?.isActive == true) return
         val now = System.currentTimeMillis()
         if (!force && now - lastCheckAt < AUTO_CHECK_INTERVAL_MS) return
         lastCheckAt = now
@@ -55,10 +54,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val info = UpdateClient.fetchLatest()
                 if (UpdateManifest.isNewer(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, info)) {
-                    if (force || info.versionCode != dismissedVersionCode) {
-                        _state.value = UpdateUiState.Available(info)
-                    } else {
+                    if (!force && info.versionCode == skippedVersionCode) {
                         _state.value = UpdateUiState.Idle
+                    } else {
+                        // 自动下载新版本，下载完成后由界面自动调起系统安装页
+                        beginDownload(info)
                     }
                 } else {
                     _state.value = UpdateUiState.Idle
@@ -77,13 +77,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 用户点“立即更新”后才开始下载 */
-    fun downloadAndInstall() {
-        val info = when (val s = _state.value) {
-            is UpdateUiState.Available -> s.info
-            is UpdateUiState.DownloadFailed -> s.info
-            else -> return
-        }
+    private fun beginDownload(info: UpdateInfo) {
         if (downloadJob?.isActive == true) return
         downloadJob = viewModelScope.launch {
             _state.value = UpdateUiState.Downloading(info, 0L, 0L)
@@ -104,29 +98,33 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** 下载失败后用户点“重试” */
+    fun retryDownload() {
+        val info = (state.value as? UpdateUiState.DownloadFailed)?.info ?: return
+        beginDownload(info)
+    }
+
+    /** 用户取消自动下载：本进程内不再自动尝试该版本，下次启动仍会自动检查 */
     fun cancelDownload() {
+        val info = (state.value as? UpdateUiState.Downloading)?.info
         downloadJob?.cancel()
         downloadJob = null
+        if (info != null) skippedVersionCode = info.versionCode
         _state.value = UpdateUiState.Idle
     }
 
-    /** 用户点“稍后”/取消：本次运行内不再自动弹该版本 */
-    fun dismiss() {
-        val s = _state.value
-        when (s) {
-            is UpdateUiState.Available -> dismissedVersionCode = s.info.versionCode
-            is UpdateUiState.DownloadFailed -> dismissedVersionCode = s.info.versionCode
-            is UpdateUiState.ReadyToInstall -> dismissedVersionCode = s.info.versionCode
-            else -> Unit
-        }
+    /** 下载失败弹窗点“取消”：本进程内不再自动重试该版本 */
+    fun dismissFailure() {
+        val info = (state.value as? UpdateUiState.DownloadFailed)?.info
+        if (info != null) skippedVersionCode = info.versionCode
         _state.value = UpdateUiState.Idle
     }
 
-    /** 已调起系统安装界面，收起应用内弹窗；系统安装器会再次让用户确认 */
+    /** 已自动调起系统安装界面，收起应用内弹窗；系统安装器会请用户最终确认 */
     fun markInstallPrompted() {
         val s = _state.value
         if (s is UpdateUiState.ReadyToInstall) {
-            dismissedVersionCode = s.info.versionCode
+            skippedVersionCode = s.info.versionCode
         }
         _state.value = UpdateUiState.Idle
     }

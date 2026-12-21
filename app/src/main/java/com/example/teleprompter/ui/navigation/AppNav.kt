@@ -122,6 +122,9 @@ fun AppNav(
             }
             }
         }
-        UpdateHost(updateViewModel)
+        UpdateHost(
+            viewModel = updateViewModel,
+            updatesAllowed = currentRoute?.startsWith("record") != true
+        )
     }
 }

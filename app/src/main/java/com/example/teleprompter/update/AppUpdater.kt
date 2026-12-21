@@ -19,7 +19,8 @@ data class UpdateInfo(
     val notes: String,
     val apkUrl: String,
     val apkSha256: String,
-    val apkFileName: String
+    val apkFileName: String,
+    val apkSize: Long = 0L
 )
 
 /**
@@ -45,7 +46,8 @@ object UpdateManifest {
             notes = root.optString("notes", "").trim(),
             apkUrl = url,
             apkSha256 = apk.optString("sha256", "").trim(),
-            apkFileName = apk.optString("file", "").trim()
+            apkFileName = apk.optString("file", "").trim(),
+            apkSize = apk.optLong("size", 0L)
         )
     }
 
@@ -107,6 +109,21 @@ object UpdateClient {
         val safeVersion = info.versionName.filter { it.isLetterOrDigit() || it == '.' || it == '-' }
         val target = File(dir, "update-${safeVersion.ifBlank { "latest" }}.apk")
         val part = File(dir, "${target.name}.part")
+        val expectedSha = info.apkSha256.trim().lowercase(Locale.ROOT)
+
+        // 之前已经下载并校验过的安装包直接复用，避免应用重启后重复下载 278MB
+        if (target.isFile && target.length() > 0L && expectedSha.isNotEmpty()) {
+            val cachedSha = try {
+                sha256OfFile(target)
+            } catch (_: Throwable) {
+                ""
+            }
+            if (cachedSha == expectedSha) {
+                onProgress(target.length(), target.length())
+                return@withContext target
+            }
+            target.delete()
+        }
 
         val conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -146,7 +163,6 @@ object UpdateClient {
                 throw IllegalStateException("下载的安装包为空")
             }
             val actualSha = hex(digest.digest())
-            val expectedSha = info.apkSha256.trim().lowercase(Locale.ROOT)
             if (expectedSha.isNotEmpty() && actualSha != expectedSha) {
                 throw IllegalStateException("安装包校验失败（SHA256 不一致）")
             }
@@ -165,6 +181,19 @@ object UpdateClient {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun sha256OfFile(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (n > 0) digest.update(buf, 0, n)
+            }
+        }
+        return hex(digest.digest())
     }
 
     private fun hex(bytes: ByteArray): String {
