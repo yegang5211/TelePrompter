@@ -175,8 +175,8 @@ class CameraController(private val context: Context) {
     }
 
     /**
-     * 在 GL 补光之外叠加相机曝光补偿：把补光滑块映射到正向 EV（最高 1.2 EV，
-     * 受机型支持范围限制），让暗环境下的背景获得更多真实进光。
+     * 在 GL 补光之外叠加少量相机曝光补偿：最高 0.4 EV（受机型支持范围限制）。
+     * 不再叠加过高的正向 EV，避免亮环境背景和肤色过曝发白、画面起雾。
      */
     private fun applyExposureCompensation() {
         val cam = camera ?: return
@@ -187,7 +187,7 @@ class CameraController(private val context: Context) {
             val step = exposureState.exposureCompensationStep.toFloat()
             if (range.upper <= 0 || step <= 0f) return
             val maxEv = range.upper * step
-            val targetEv = beautyBrighten * minOf(maxEv, 1.2f)
+            val targetEv = beautyBrighten * minOf(maxEv, 0.4f)
             val index = (targetEv / step).roundToInt().coerceIn(range.lower, range.upper)
             cam.cameraControl.setExposureCompensationIndex(index)
         } catch (t: Throwable) {

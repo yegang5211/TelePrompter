@@ -123,7 +123,13 @@ trap 'rm -f "$TMP_ALIGNED" "$TMP_LIST"' EXIT
 
 say "[5/6] zipalign + apksigner（v1/v2/v3）"
 "$BT_DIR/zipalign" -f -p 4 "$UNSIGNED" "$TMP_ALIGNED"
-"$BT_DIR/apksigner" sign \
+# apksigner 默认按 CPU 核数起并行线程；内核多的机器在 WSL 下容易内存不足导致签名失败。
+# 限制到 2 个核（若 taskset 可用），签名仍只需数秒。
+APKSIGNER=("$BT_DIR/apksigner")
+if command -v taskset >/dev/null 2>&1 && taskset -c 0-1 true >/dev/null 2>&1; then
+  APKSIGNER=(taskset -c 0-1 "$BT_DIR/apksigner")
+fi
+"${APKSIGNER[@]}" sign \
   --ks "$KEYSTORE" --ks-type PKCS12 --ks-pass "pass:$STORE_PASS" \
   --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" --min-sdk-version 26 \
   --v4-signing-enabled false \

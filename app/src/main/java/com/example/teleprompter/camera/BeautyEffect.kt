@@ -539,8 +539,8 @@ class BeautySurfaceProcessor(
 
     companion object {
         private const val TAG = "BeautySurfaceProcessor"
-        const val DEFAULT_SMOOTH = 0.30f
-        const val DEFAULT_BRIGHTEN = 0.35f
+        const val DEFAULT_SMOOTH = 0.20f
+        const val DEFAULT_BRIGHTEN = 0.25f
         private const val EGL_RECORDABLE_ANDROID = 0x3142
 
         private const val VERTEX_SHADER = """
@@ -576,7 +576,7 @@ void main() {
     float mY = smoothstep(0.10, 0.22, y);
     float skin = clamp(mCb * mCr * mY, 0.0, 1.0);
 
-    vec2 px = uTexelSize * (1.0 + 2.0 * uSmooth);
+    vec2 px = uTexelSize * (1.0 + 1.5 * uSmooth);
     vec3 blur = c * 4.0;
     blur += texture2D(sTexture, vTextureCoord + vec2(px.x, 0.0)).rgb * 2.0;
     blur += texture2D(sTexture, vTextureCoord - vec2(px.x, 0.0)).rgb * 2.0;
@@ -588,12 +588,13 @@ void main() {
     blur += texture2D(sTexture, vTextureCoord + vec2(-px.x, px.y)).rgb;
     blur /= 16.0;
 
-    c = mix(c, blur, skin * uSmooth * 0.85);
-    c = mix(c, vec3(1.0) - pow(max(vec3(1.0) - c, 0.0), vec3(1.2)), skin * uSmooth * 0.25);
+    // 美颜只作用于肤色区域，且降低混合强度，避免整张画面发虚发雾
+    c = mix(c, blur, skin * uSmooth * 0.55);
 
-    // 补光：提升暗部与中间调，同时保护高光不过曝
-    float gamma = 1.0 + uBrighten * 1.1;
-    c = vec3(1.0) - pow(max(vec3(1.0) - c, 0.0), vec3(gamma));
+    // 补光：只温和提亮中间调，黑场和白场保持不动，避免整体泛白、对比度下降和过曝起雾
+    // 原实现用 1-(1-c)^gamma 并在相机上叠加最高 1.2EV，亮环境里会把白背景和皮肤推成一片白雾
+    float lift = uBrighten * 0.55;
+    c += vec3(lift * 2.0) * c * (1.0 - c);
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 """

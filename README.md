@@ -2,7 +2,7 @@
 
 一个面向**手机口播视频录制**的提词器。录制时，半透明提词层悬浮在你自己的相机画面上方供跟读，**文字只显示在你屏幕上，不会录进视频**；语音识别会监听你的朗读，文稿自动高亮、滚动跟随，帮你避免忘词。
 
-> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.8.0），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
+> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.8.1），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
 >
 > GitHub 仓库：<https://github.com/yegang5211/TelePrompter> · 更新清单：<https://github.com/yegang5211/TelePrompter/releases/latest/download/update.json>
 
@@ -10,7 +10,12 @@
 
 ## 更新日志
 
-### v1.8.0（本次）
+### v1.8.1（本次）
+- **修复录制画面“雾蒙蒙”与过曝发白**：
+  - 原因一：补光着色器使用 `1-(1-c)^gamma` 强力抬升整体亮度，同时相机又叠加最高 `1.2 EV` 曝光补偿，亮背景和皮肤被推成一片白、对比度下降，看起来像蒙了一层雾。
+  - 原因二：美颜磨皮混合强度较高，且额外给肤色加白，低对比度画面会显得发虚。
+  - 修复：补光改为只温和提亮中间调、黑场和白场保持不动的曲线；相机曝光补偿上限从 `1.2 EV` 降到 `0.4 EV`；美颜磨皮混合强度与半径下调；默认补光从 35% 降为 25%、美颜从 30% 降为 20%。
+  - 设置页新增「恢复默认补光/美颜」按钮；录制页右上方滑块可实时调整或调到 0 关闭。
 - **新增 Root 静默安装通道**：
   - 设置页新增「Root 静默安装（需手机已 root）」开关，默认开启；
   - 自动下载并校验 APK 后，检测到 root 就通过 `su -c` 执行 `cp → chmod → pm install -r --user <当前用户>` 直接静默安装，不再出现系统安装页确认；
@@ -151,7 +156,7 @@ TelePrompter/
 ├── signing/
 │   ├── release.jks                     # 发布密钥（勿删：删了新包无法覆盖安装）
 │   └── keystore.properties             # 别名与口令，build_apk.sh 读取
-├── release/                            # 签名好的 APK 产物（当前 v1.8.0）
+├── release/                            # 签名好的 APK 产物（当前 v1.8.1）
 ├── release-notes/                      # 各版本 GitHub Release 更新说明
 ├── skills/build-apk/
 │   ├── SKILL.md                        # 出包流程说明

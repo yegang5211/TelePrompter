@@ -20,9 +20,9 @@ data class PromptSettings(
     val showHighlight: Boolean = true,
     val mirrorText: Boolean = false,
     /** 补光/调亮强度 0..1（作用于预览与录制视频） */
-    val beautyBrighten: Float = 0.35f,
+    val beautyBrighten: Float = 0.25f,
     /** 美颜磨皮强度 0..1（作用于预览与录制视频） */
-    val beautySmooth: Float = 0.30f,
+    val beautySmooth: Float = 0.20f,
     /** Root 静默安装（需手机已 root；默认开启，未 root 时自动回退系统安装） */
     val rootSilentInstall: Boolean = true
 )
@@ -39,8 +39,8 @@ class SettingsStore(private val context: Context) {
             scrollSpeed = p[KEY_SCROLL_SPEED] ?: 1.0f,
             showHighlight = p[KEY_SHOW_HIGHLIGHT] ?: true,
             mirrorText = p[KEY_MIRROR] ?: false,
-            beautyBrighten = p[KEY_BEAUTY_BRIGHTEN] ?: 0.35f,
-            beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.30f,
+            beautyBrighten = p[KEY_BEAUTY_BRIGHTEN] ?: 0.25f,
+            beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.20f,
             rootSilentInstall = p[KEY_ROOT_SILENT_INSTALL] ?: true
         )
     }
@@ -56,8 +56,8 @@ class SettingsStore(private val context: Context) {
                 scrollSpeed = p[KEY_SCROLL_SPEED] ?: 1.0f,
                 showHighlight = p[KEY_SHOW_HIGHLIGHT] ?: true,
                 mirrorText = p[KEY_MIRROR] ?: false,
-                beautyBrighten = p[KEY_BEAUTY_BRIGHTEN] ?: 0.35f,
-                beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.30f,
+                beautyBrighten = p[KEY_BEAUTY_BRIGHTEN] ?: 0.25f,
+                beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.20f,
                 rootSilentInstall = p[KEY_ROOT_SILENT_INSTALL] ?: true
             )
             val next = transform(current)

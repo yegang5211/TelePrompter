@@ -17,6 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -88,11 +89,22 @@ fun SettingsScreen(store: SettingsStore, onCheckUpdate: () -> Unit = {}) {
             ) { v -> scope.launch { store.update { it.copy(beautySmooth = v) } } }
 
             Text(
-                "补光与美颜会同时作用在相机预览和最终录制的视频里，录制页右上角可随时实时微调。",
+                "补光与美颜会同时作用在相机预览和最终录制的视频里，录制页右上角可随时实时微调。补光只轻提中间调、保护黑白场，避免画面发灰起雾；亮环境建议使用默认或更低数值。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(0.6f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        store.update {
+                            it.copy(beautyBrighten = 0.25f, beautySmooth = 0.20f)
+                        }
+                    }
+                }
+            ) {
+                Text("恢复默认补光（25%）/美颜（20%）")
+            }
 
             Spacer(Modifier.height(16.dp))
             SettingSection("滚动方式")
