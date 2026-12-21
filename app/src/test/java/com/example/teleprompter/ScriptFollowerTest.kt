@@ -7,7 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 跟随算法单元测试：覆盖真实语速推进、停顿不漂移、重复回调、错字容错、修正回退、跳读重锚定等场景。
+ * 跟随算法单元测试：
+ * - 真实识别文本驱动推进（含 onUpdate 回调，防止"界面根本没接上识别结果"）
+ * - 没有说话/短噪声/无关文本时绝对不能自动前进
+ * - 慢速逐字、停顿不漂移、重复 partial、识别修正回退、跳读重锚定
  */
 class ScriptFollowerTest {
 
@@ -16,39 +19,55 @@ class ScriptFollowerTest {
     private fun follower(): ScriptFollower =
         ScriptFollower(TextNormalizer.normalize(scriptText))
 
-    /** 场景1：识别文本与文稿开头完全一致 → 高亮精确推进到匹配末尾 */
     @Test
-    fun feed_exactPrefix_advancesAnchor() {
+    fun feed_exactPrefix_advancesAnchorAndInvokesCallback() {
         val f = follower()
-        val norm = TextNormalizer.normalizeQuery("大家好欢迎来到今天的分享")
-        val update = f.feed(norm, now = 1000)
-        assertEquals("精确匹配后应停在 12 个字之后", 12, update.normalizedIndex)
-        assertTrue("高亮应前进", update.highlightIndex > 0)
-        assertTrue("匹配置信度应较高", update.confidence >= 0.5f)
+        val callbacks = mutableListOf<ScriptFollower.FollowUpdate>()
+        f.onUpdate = { callbacks += it }
+
+        val update = f.feed(TextNormalizer.normalizeQuery("大家好欢迎来到今天的分享"), now = 1000)
+
+        assertEquals(12, update.normalizedIndex)
+        assertTrue("onUpdate 回调必须被触发，否则 ViewModel 收不到位置", callbacks.isNotEmpty())
+        assertEquals(update, callbacks.last())
+        assertTrue(update.highlightIndex > 0)
+        assertTrue(update.confidence >= 0.5f)
     }
 
-    /** 场景2：识别有错别字/漏字 → 模糊匹配仍应推进到正确位置附近 */
     @Test
     fun feed_withErrors_stillAdvances() {
         val f = follower()
         val update = f.feed(TextNormalizer.normalizeQuery("大家好欢来到今的分享"), now = 1000)
-        assertEquals("即使识别漏字，也应落到该句末尾", 12, update.normalizedIndex)
-        assertTrue(update.confidence >= 0.5f)
+        assertEquals(12, update.normalizedIndex)
+        assertTrue(update.confidence >= 0.75f)
     }
 
-    /** 场景3：识别文本与文稿完全无关（即兴发挥/噪声）→ 保持在原地，不盲目冲跑 */
     @Test
     fun feed_unmatchableText_holdsPosition() {
         val f = follower()
-        val update = f.feed(TextNormalizer.normalizeQuery("今天天气真好我们出去玩吧"), now = 1000)
-        assertEquals("匹配不上时不应把提词带跑", 0, update.normalizedIndex)
+        // 即使已经停顿很久、允许全文重锚定，无关文本也不能让提词移动
+        val update = f.feed(TextNormalizer.normalizeQuery("今天天气真好我们出去玩吧"), now = 10000)
+        assertEquals(0, update.normalizedIndex)
+        assertEquals(0, update.highlightIndex)
     }
 
-    /** 场景4：慢速说话按字推进；停顿（无新识别/重复文本）提词必须停住，不能自动匀速走 */
+    @Test
+    fun feed_shortNoise_neverMovesPrompt() {
+        val f = follower()
+        val noises = listOf("嗯", "啊", "的", "大家好", "嗯嗯嗯", "谢谢", "好的", "好的谢谢")
+        noises.forEachIndexed { i, noise ->
+            val update = f.feed(TextNormalizer.normalizeQuery(noise), now = 20000L + i * 1000)
+            assertEquals("噪声 [$noise] 不应推进提词", 0, update.normalizedIndex)
+        }
+        // 真正说出 4 个字才开始跟随
+        val real = f.feed(TextNormalizer.normalizeQuery("大家好欢"), now = 30000)
+        assertEquals(4, real.normalizedIndex)
+    }
+
     @Test
     fun feed_slowSpeechAndPause_doesNotDrift() {
         val f = ScriptFollower(TextNormalizer.normalize("大家好欢迎来到今天的分享"))
-        assertEquals(3, f.feed("大家好", now = 1000).normalizedIndex)
+        assertEquals(0, f.feed("大家好", now = 1000).normalizedIndex)      // 3 字太短，忽略
         assertEquals(4, f.feed("大家好欢", now = 1500).normalizedIndex)
         assertEquals(5, f.feed("大家好欢迎", now = 2000).normalizedIndex)
         assertEquals(7, f.feed("大家好欢迎来到", now = 3500).normalizedIndex)
@@ -56,9 +75,10 @@ class ScriptFollowerTest {
         // 停顿 5 秒：重复同一识别文本 / 空文本都不能让高亮继续前进
         assertEquals(7, f.feed("大家好欢迎来到", now = 8500).normalizedIndex)
         assertEquals(7, f.feed("", now = 9000).normalizedIndex)
+        // 停顿后短噪声也不能跳
+        assertEquals(7, f.feed("结尾", now = 12000).normalizedIndex)
     }
 
-    /** 场景5：快语速一次识别出整段文字 → 应直接对齐到全文末尾 */
     @Test
     fun feed_fastSpeech_fullTextAdvancesToEnd() {
         val norm = TextNormalizer.normalize("大家好欢迎来到今天的分享")
@@ -68,7 +88,6 @@ class ScriptFollowerTest {
         assertTrue(update.finished)
     }
 
-    /** 场景6：相同的 partial 被重复推送多次 → 位置不能重复累加 */
     @Test
     fun feed_repeatedSamePartial_doesNotAdvance() {
         val f = follower()
@@ -80,7 +99,6 @@ class ScriptFollowerTest {
         }
     }
 
-    /** 场景7：识别结果被修正变短 → 允许小幅回退纠错 */
     @Test
     fun feed_revision_shorterCorrectsBackward() {
         val f = follower()
@@ -90,17 +108,15 @@ class ScriptFollowerTest {
         assertEquals("识别修正后应回退到修正位置", 12, revised.normalizedIndex)
     }
 
-    /** 场景8：即兴发挥几句后重新回到文稿 → 还能重新对齐，不永久卡死 */
     @Test
     fun feed_adLibThenBackToScript_resyncs() {
         val f = follower()
-        assertEquals(3, f.feed("大家好", now = 1000).normalizedIndex)
-        assertEquals(3, f.feed("天气真好", now = 1600).normalizedIndex)
+        assertEquals(4, f.feed("大家好欢", now = 1000).normalizedIndex)
+        assertEquals(4, f.feed("天气真好", now = 1600).normalizedIndex)
         val back = f.feed(TextNormalizer.normalizeQuery("大家好欢迎"), now = 2400)
         assertEquals(5, back.normalizedIndex)
     }
 
-    /** 场景9：句子结束（isFinal）后，新一句继续向后对齐，不回到开头 */
     @Test
     fun feed_afterFinal_newSentenceContinuesForward() {
         val f = follower()
@@ -109,11 +125,10 @@ class ScriptFollowerTest {
             TextNormalizer.normalizeQuery("今天我们要介绍的是一款非常实用的随行提词工具"),
             now = 2200
         )
-        assertTrue("新句子应继续向前对齐，实际=${next.normalizedIndex}", next.normalizedIndex > 12)
+        assertEquals("新句子应继续对齐到第二句末尾", 34, next.normalizedIndex)
         assertTrue("不应退回开头", next.highlightIndex > 12)
     }
 
-    /** 场景10：停顿后跳读到大段之后 → 允许全文重新锚定 */
     @Test
     fun feed_afterPause_skipAheadReanchorsGlobally() {
         val filler = "一二三四五六七八九十".repeat(12) // 120 字，超过局部前瞻窗口
@@ -132,7 +147,6 @@ class ScriptFollowerTest {
         )
     }
 
-    /** 场景11：reset 归零 */
     @Test
     fun reset_returnsToStart() {
         val f = follower()
@@ -143,7 +157,6 @@ class ScriptFollowerTest {
         assertEquals(0, update.normalizedIndex)
     }
 
-    /** 场景12：nudge 手动微调 */
     @Test
     fun nudge_movesByDelta() {
         val f = follower()
@@ -153,7 +166,6 @@ class ScriptFollowerTest {
         assertTrue("nudge(+5) 后高亮应前进", after > before)
     }
 
-    /** 场景13：读完全文 finished=true */
     @Test
     fun feed_fullText_marksFinished() {
         val norm = TextNormalizer.normalize(scriptText)

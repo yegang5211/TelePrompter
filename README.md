@@ -2,7 +2,7 @@
 
 一个面向**手机口播视频录制**的提词器。录制时，半透明提词层悬浮在你自己的相机画面上方供跟读，**文字只显示在你屏幕上，不会录进视频**；语音识别会监听你的朗读，文稿自动高亮、滚动跟随，帮你避免忘词。
 
-> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.5.0），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
+> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.6.0），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
 >
 > GitHub 仓库：<https://github.com/yegang5211/TelePrompter> · 更新清单：<https://github.com/yegang5211/TelePrompter/releases/latest/download/update.json>
 
@@ -10,8 +10,13 @@
 
 ## 更新日志
 
-### v1.5.0（本次）
-- **首页顶部版本号**：「随行提词」标题右侧用小字显示当前版本号（`v1.5.0`）。
+### v1.6.0（本次）
+- **修复"没说话也自己匀速往下走 / 说话反而不跟随"**：
+  - 定位到 v1.4.1/v1.5.0 的 `ScriptFollower.feed()` 只返回更新结果，却**没有调用 `onUpdate` 回调**，`RecordViewModel` 又丢弃了返回值，导致识别结果从未真正驱动界面（说话不动）；而旧版 APK（≤v1.4.0）仍带有"1.2 秒无识别就 4 字/秒保底匀速滚动"，所以手机会看到不说话也匀速走。
+  - 现在 `feed()` 每次都会通过 `onUpdate` 通知位置，并补齐单元测试验证回调确实触发。
+  - 跟随算法增加防噪声保护：识别片段少于 4 字不推进；至少命中 4 字且匹配比例 ≥75% 才推进；停顿后全文重锚定要求 ≥6 字且匹配 ≥80%，避免环境噪声让提词乱跑。
+  - 手机请确认首页顶部显示 `v1.6.0`（旧版无自动更新，需先手动装一次 v1.6.0）。
+- **首页顶部版本号**：「随行提词」标题右侧用小字显示当前版本号。
 - **应用内自动检查更新（人工确认）**：
   - 打开应用 / 回到前台时自动请求 GitHub Releases 的 `update.json`（10 分钟节流）；发现 `versionCode` 更大时弹窗提示新版本与更新说明；
   - 只有点击「立即更新」才开始下载 APK（显示下载进度，可取消）；下载完成后校验 SHA256，并调起 Android 系统安装确认；
@@ -134,7 +139,7 @@ TelePrompter/
 ├── signing/
 │   ├── release.jks                     # 发布密钥（勿删：删了新包无法覆盖安装）
 │   └── keystore.properties             # 别名与口令，build_apk.sh 读取
-├── release/                            # 签名好的 APK 产物（当前 v1.5.0）
+├── release/                            # 签名好的 APK 产物（当前 v1.6.0）
 ├── release-notes/                      # 各版本 GitHub Release 更新说明
 ├── skills/build-apk/
 │   ├── SKILL.md                        # 出包流程说明

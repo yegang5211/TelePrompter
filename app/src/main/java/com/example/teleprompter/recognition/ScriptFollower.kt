@@ -8,15 +8,16 @@ import kotlin.math.min
 /**
  * 文稿跟随算法：把语音识别的文本流对齐到文稿位置。
  *
- * 关键原则：
- * 1. 只由真实识别文本驱动，不做定时匀速推进 —— 用户停顿提词就停，
- *    语速快慢完全跟随识别到的字数，避免"没说话也在走/越走越偏"。
- * 2. 识别结果按累计文本处理：相同文本重复回调不推进；文本被修正时重新对齐。
- * 3. 用尾部窗口在当前位置附近做带跳字容忍的序列对齐（LCS 动态规划），
- *    把识别结尾映射回文稿的精确字符位置。
- * 4. 对不上文稿时不盲目前冲（即兴发挥/噪声不应把提词带跑）；
- *    停顿后若用户跳读，允许在全文范围内重新锚定。
- * 5. 识别对齐结果只允许小范围回退纠错，避免高亮来回跳。
+ * 安全原则（防止"没说话也自己往下走"）：
+ * 1. 只有真实识别文本事件才会推进位置，没有任何定时/匀速推进逻辑；
+ *    没有新识别事件时位置绝对不变。
+ * 2. 每次状态变化都通过 [onUpdate] 通知调用方；返回最新 [FollowUpdate]。
+ * 3. 少于 [MIN_QUERY_CHARS] 个字的识别片段视为不可靠（噪声/半截词），不推进。
+ * 4. 在当前位置附近做高匹配度对齐，必须命中足够多字符（≥4 且比例≥0.75），
+ *    不允许靠一两个偶然字符跳到几十字之后。
+ * 5. 停顿后跳读重新锚定需要至少 [REANCHOR_MIN_QUERY] 个字的强匹配（≥0.8），
+ *    短的噪声不可能触发全文跳转。
+ * 6. 识别失败/无关内容一律原地等待，绝不盲目前冲。
  */
 class ScriptFollower(script: NormalizedScript) {
 
@@ -29,13 +30,14 @@ class ScriptFollower(script: NormalizedScript) {
 
     /** 当前对齐到的文稿位置（归一化坐标，指向"下一个要读的字"） */
     private var anchor = 0
-    /** 上一次喂入的完整识别文本（当前这一句） */
+    /** 上一次参与对齐的识别文本（当前句累积文本） */
     private var lastRecognized = ""
     /** 最近一次成功对齐的时间戳 */
     private var lastMatchTime = 0L
     /** 最近一次对齐置信度 */
     private var lastConfidence = 0f
 
+    /** 每次 feed / nudge / reset 后回调最新位置 */
     var onUpdate: ((FollowUpdate) -> Unit)? = null
 
     data class FollowUpdate(
@@ -50,8 +52,8 @@ class ScriptFollower(script: NormalizedScript) {
     )
 
     /**
-     * 喂入一次识别结果。
-     * @param recognized 识别引擎返回的文本（当前句累积式）
+     * 喂入一次识别结果（当前句累积文本，非增量）。
+     * @param recognized 识别引擎返回的文本
      * @param now 当前时间戳，用于停顿后重新锚定
      * @param isFinal 是否最终结果
      */
@@ -60,19 +62,26 @@ class ScriptFollower(script: NormalizedScript) {
         now: Long = System.currentTimeMillis(),
         isFinal: Boolean = false
     ): FollowUpdate {
-        if (text.isEmpty()) return currentUpdate(0f)
+        if (text.isEmpty()) return emit(currentUpdate(0f))
 
         val q = TextNormalizer.normalizeQuery(recognized)
+        val minQuery = min(MIN_QUERY_CHARS, text.length)
 
         // 相同文本重复回调：不推进，直接返回当前位置
         if (q == lastRecognized) {
             if (isFinal) lastRecognized = ""
-            return currentUpdate(lastConfidence)
+            return emit(currentUpdate(lastConfidence))
         }
 
         if (q.isEmpty()) {
             if (isFinal) lastRecognized = ""
-            return currentUpdate(lastConfidence)
+            return emit(currentUpdate(0f))
+        }
+
+        // 识别片段太短不可靠：不推进，也不把它当成增量基准（否则会丢失新增字数）
+        if (q.length < minQuery) {
+            if (isFinal) lastRecognized = ""
+            return emit(currentUpdate(0f))
         }
 
         val prev = lastRecognized
@@ -81,20 +90,25 @@ class ScriptFollower(script: NormalizedScript) {
         val query = if (q.length > QUERY_WINDOW) q.takeLast(QUERY_WINDOW) else q
         val expectedEnd = (anchor + newChars).coerceIn(0, text.length)
 
-        // 先在当前位置附近搜索；若停顿后跳读找不到，再全文重新锚定
+        // 1) 只在当前位置附近匹配，避免被噪声带到很远的地方
         var result = match(query, expectedEnd, searchAll = false)
-        val localScore = result?.score ?: 0f
-        if (localScore < MIN_SCORE && now - lastMatchTime >= REANCHOR_MS) {
-            val global = match(query, expectedEnd, searchAll = true)
-            if (global != null && global.score > localScore) {
-                result = global
+        var usedGlobal = false
+        if (result == null) {
+            // 2) 停顿后跳读：必须满足长文本 + 高相似度，才允许全文重新锚定
+            val pausedLongEnough = lastMatchTime == 0L || now - lastMatchTime >= REANCHOR_MS
+            if (query.length >= REANCHOR_MIN_QUERY && pausedLongEnough) {
+                val global = match(query, expectedEnd, searchAll = true)
+                if (global != null && global.score >= REANCHOR_MIN_SCORE) {
+                    result = global
+                    usedGlobal = true
+                }
             }
         }
 
         lastRecognized = q
         if (isFinal) lastRecognized = ""
 
-        if (result != null && result.score >= MIN_SCORE) {
+        if (result != null) {
             val end = result.endIndex.coerceIn(0, text.length)
             if (end >= anchor) {
                 anchor = end
@@ -110,27 +124,33 @@ class ScriptFollower(script: NormalizedScript) {
             }
         } else {
             // 匹配不上（口误/即兴发挥/环境噪声）：保持在原地，不盲目前冲
-            lastConfidence = result?.score ?: 0f
+            lastConfidence = 0f
         }
 
-        return currentUpdate(lastConfidence)
+        if (usedGlobal) lastMatchTime = now
+        return emit(currentUpdate(lastConfidence))
     }
 
-    /** 手动微调位置（用户手动拖动/点重头时调用） */
-    fun nudge(deltaChars: Int) {
+    /** 手动微调位置（用户手动拖动时调用） */
+    fun nudge(deltaChars: Int): FollowUpdate {
         anchor = (anchor + deltaChars).coerceIn(0, text.length)
         lastRecognized = ""
         lastMatchTime = 0L
-        onUpdate?.invoke(currentUpdate(1f))
+        return emit(currentUpdate(1f))
     }
 
     /** 重置到文稿开头 */
-    fun reset() {
+    fun reset(): FollowUpdate {
         anchor = 0
         lastRecognized = ""
         lastMatchTime = 0L
         lastConfidence = 0f
-        onUpdate?.invoke(currentUpdate(0f))
+        return emit(currentUpdate(0f))
+    }
+
+    private fun emit(update: FollowUpdate): FollowUpdate {
+        onUpdate?.invoke(update)
+        return update
     }
 
     private fun currentUpdate(score: Float): FollowUpdate {
@@ -146,27 +166,29 @@ class ScriptFollower(script: NormalizedScript) {
 
     /**
      * 在当前位置附近（或全文）寻找查询串的最佳对齐位置。
-     * 使用 LCS 动态规划，允许识别错字、漏字，也允许文稿中跳过少量未读文字。
+     * 使用 LCS 动态规划，允许识别错字、漏字，也允许文稿中跳过少量未读文字，
+     * 但要求高匹配比例，避免噪声靠少量字符误命中。
      */
     private fun match(query: String, expectedEnd: Int, searchAll: Boolean): MatchResult? {
         if (query.isEmpty() || text.isEmpty()) return null
         val qLen = query.length
-        val minNeed = min(qLen, MIN_QUERY)
-        val start = if (searchAll) 0 else max(0, anchor - BACKOFF_WINDOW)
+        val minMatched = max(MIN_MATCHED_CHARS, ceilRatio(qLen, MIN_MATCH_RATIO))
+        if (qLen < minMatched) return null
+
+        val start = if (searchAll) 0 else max(0, anchor - BACKOFF_WINDOW - qLen)
         val end = if (searchAll) text.length - 1
-        else min(text.length - 1, anchor + LOOKAHEAD_WINDOW)
+        else min(text.length - 1, max(anchor + LOCAL_LOOKAHEAD_MIN, expectedEnd + LOCAL_LOOKAHEAD_SLACK))
 
         var best: MatchResult? = null
         for (i in start..end) {
             val remaining = text.length - i
-            if (remaining < minNeed) continue
+            if (remaining < minMatched) continue
             val maxSeg = min(remaining, qLen + MAX_SCRIPT_SKIP)
             val segment = text.substring(i, i + maxSeg)
             val alignment = align(query, segment)
-            if (alignment.matched < minNeed) continue
+            if (alignment.matched < minMatched) continue
 
             val usedLen = alignment.usedLen
-            // usedLen 同时包含识别的错漏与文稿被跳过的字，因此取分母较大者做惩罚
             val score = alignment.matched.toFloat() / max(qLen, usedLen).toFloat()
             if (score < MIN_SCORE) continue
 
@@ -186,14 +208,12 @@ class ScriptFollower(script: NormalizedScript) {
 
     /**
      * 用 LCS 把 query 对齐到 segment，返回匹配字符数与实际用到的最短 segment 前缀长度。
-     * 例：query 有错字时 matched < qLen；文稿里被跳读若干字时 usedLen > qLen。
      */
     private fun align(query: String, segment: String): Alignment {
         val m = query.length
         val n = segment.length
         var prev = IntArray(n + 1)
         var curr = IntArray(n + 1)
-        // 只需要最后一行 dp[m][j] 找出匹配数和最早结束位置
         for (i in 1..m) {
             curr[0] = 0
             val qc = query[i - 1]
@@ -217,6 +237,9 @@ class ScriptFollower(script: NormalizedScript) {
         return Alignment(matched, usedLen)
     }
 
+    private fun ceilRatio(length: Int, ratio: Float): Int =
+        kotlin.math.ceil(length * ratio).toInt()
+
     private fun commonPrefixLength(a: String, b: String): Int {
         val limit = min(a.length, b.length)
         var i = 0
@@ -229,15 +252,20 @@ class ScriptFollower(script: NormalizedScript) {
     private data class MatchResult(val endIndex: Int, val score: Float)
 
     companion object {
-        private const val QUERY_WINDOW = 12        // 识别文本尾部窗口大小
-        private const val MIN_QUERY = 3            // 参与匹配的最短查询
-        private const val BACKOFF_WINDOW = 24      // 当前位置附近允许向后搜索的字数
-        private const val LOOKAHEAD_WINDOW = 80    // 向前搜索的字数（覆盖较快语速/短时延迟）
-        private const val MAX_SCRIPT_SKIP = 16     // 单个窗口内允许跳过的文稿字数
-        private const val MIN_SCORE = 0.5f         // 最低匹配置信度
-        private const val BACKTRACK_SCORE = 0.8f   // 回退纠错所需置信度
-        private const val BACKTRACK_MAX = 16       // 单次允许回退的最大字数
+        private const val QUERY_WINDOW = 16        // 识别文本尾部窗口大小
+        private const val MIN_QUERY_CHARS = 4      // 参与对齐的最短识别片段（防噪声单字触发）
+        private const val MIN_MATCHED_CHARS = 4    // 至少命中 4 个字才允许推进
+        private const val MIN_MATCH_RATIO = 0.75f  // 匹配字符占查询/片段长度的最低比例
+        private const val BACKOFF_WINDOW = 8       // 当前位置附近允许向后搜索的字数
+        private const val LOCAL_LOOKAHEAD_MIN = 24 // 至少看当前位置后 24 字
+        private const val LOCAL_LOOKAHEAD_SLACK = 8
+        private const val MAX_SCRIPT_SKIP = 8      // 单个窗口内允许跳过的文稿字数
+        private const val MIN_SCORE = 0.75f        // 局部最低匹配置信度
         private const val REANCHOR_MS = 1500L      // 停顿多久后允许全文重新锚定
+        private const val REANCHOR_MIN_QUERY = 6   // 全文重锚定最短查询（防噪声跳转）
+        private const val REANCHOR_MIN_SCORE = 0.8f
+        private const val BACKTRACK_SCORE = 0.85f  // 回退纠错所需置信度
+        private const val BACKTRACK_MAX = 8        // 单次允许回退的最大字数
         private const val SCORE_EPS = 0.0001f
     }
 }
