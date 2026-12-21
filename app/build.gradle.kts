@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.teleprompter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.7.0"
+        versionCode = 10
+        versionName = "1.8.0"
 
         // 只保留手机主流 ABI，剔除模拟器用的 x86，减小安装包体积
         ndk {

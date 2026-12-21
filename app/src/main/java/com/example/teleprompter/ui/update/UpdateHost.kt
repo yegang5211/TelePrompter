@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.example.teleprompter.BuildConfig
 import com.example.teleprompter.update.UpdateUiState
 import com.example.teleprompter.update.UpdateViewModel
 import kotlinx.coroutines.delay
@@ -39,7 +38,8 @@ import java.io.File
  * 自动更新宿主：
  * - 应用在前台时自动检查（启动/回到前台 + 每 10 分钟一次）
  * - 发现新版本后自动下载（无需点“立即更新”）
- * - 下载完成且已授权时自动调起系统安装页；Android 系统仍会要求用户最后点一次「安装」
+ * - 下载完成后：开启 Root 静默安装且手机有 root → 直接 `su` + `pm install -r` 静默安装；
+ *   否则 / Root 安装失败 → 回退系统安装页
  * - 正在录制页时不弹更新界面、不强行切走；离开录制页后再继续自动安装
  */
 @Composable
@@ -55,7 +55,7 @@ fun UpdateHost(viewModel: UpdateViewModel, updatesAllowed: Boolean) {
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { msg ->
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -114,7 +114,7 @@ fun UpdateHost(viewModel: UpdateViewModel, updatesAllowed: Boolean) {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "下载完成后会自动打开系统安装页；Android 系统会要求你最后确认一次「安装」。",
+                                "下载完成后会自动安装：已 root 时走 Root 静默安装，否则打开系统安装页。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface.copy(0.6f)
                             )
@@ -147,6 +147,35 @@ fun UpdateHost(viewModel: UpdateViewModel, updatesAllowed: Boolean) {
             }
 
             is UpdateUiState.ReadyToInstall -> {
+                if (resumed) {
+                    LaunchedEffect(s.info.versionCode, s.file.absolutePath, resumed) {
+                        viewModel.startInstall()
+                    }
+                }
+            }
+
+            is UpdateUiState.InstallingRoot -> {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("正在 Root 静默安装 v${s.info.versionName}") },
+                    text = {
+                        Column {
+                            Text("正在通过 Root 权限安装新版本，安装完成后应用会自动更新，无需你操作。")
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "如果首次使用，手机会弹出 Root 授权提示，请选择「允许」。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(0.6f)
+                            )
+                        }
+                    },
+                    confirmButton = {}
+                )
+            }
+
+            is UpdateUiState.ReadyForSystemInstall -> {
                 if (canInstall && resumed) {
                     // 必须在前台才调起系统安装页；若下载完成时在后台，回到前台后自动继续
                     LaunchedEffect(s.info.versionCode, s.file.absolutePath, canInstall, resumed) {
@@ -166,7 +195,10 @@ fun UpdateHost(viewModel: UpdateViewModel, updatesAllowed: Boolean) {
                         onDismissRequest = {},
                         title = { Text("需要允许安装应用") },
                         text = {
-                            Text("新版本 v${s.info.versionName} 已自动下载完成。请在系统设置中允许「随行提词」安装未知应用，返回后会继续自动打开系统安装页。")
+                            val prefix = s.rootFailure?.let { "Root 静默安装失败：$it\n" } ?: ""
+                            Text(
+                                "${prefix}新版本 v${s.info.versionName} 已自动下载完成。请在系统设置中允许「随行提词」安装未知应用，返回后会继续自动打开系统安装页。"
+                            )
                         },
                         confirmButton = {
                             TextButton(onClick = { openUnknownSourcesSettings(context) }) {

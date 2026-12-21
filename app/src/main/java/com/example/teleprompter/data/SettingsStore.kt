@@ -22,7 +22,9 @@ data class PromptSettings(
     /** 补光/调亮强度 0..1（作用于预览与录制视频） */
     val beautyBrighten: Float = 0.35f,
     /** 美颜磨皮强度 0..1（作用于预览与录制视频） */
-    val beautySmooth: Float = 0.30f
+    val beautySmooth: Float = 0.30f,
+    /** Root 静默安装（需手机已 root；默认开启，未 root 时自动回退系统安装） */
+    val rootSilentInstall: Boolean = true
 )
 
 class SettingsStore(private val context: Context) {
@@ -38,7 +40,8 @@ class SettingsStore(private val context: Context) {
             showHighlight = p[KEY_SHOW_HIGHLIGHT] ?: true,
             mirrorText = p[KEY_MIRROR] ?: false,
             beautyBrighten = p[KEY_BEAUTY_BRIGHTEN] ?: 0.35f,
-            beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.30f
+            beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.30f,
+            rootSilentInstall = p[KEY_ROOT_SILENT_INSTALL] ?: true
         )
     }
 
@@ -54,7 +57,8 @@ class SettingsStore(private val context: Context) {
                 showHighlight = p[KEY_SHOW_HIGHLIGHT] ?: true,
                 mirrorText = p[KEY_MIRROR] ?: false,
                 beautyBrighten = p[KEY_BEAUTY_BRIGHTEN] ?: 0.35f,
-                beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.30f
+                beautySmooth = p[KEY_BEAUTY_SMOOTH] ?: 0.30f,
+                rootSilentInstall = p[KEY_ROOT_SILENT_INSTALL] ?: true
             )
             val next = transform(current)
             p[KEY_FONT_SIZE] = next.fontSizeSp
@@ -66,6 +70,7 @@ class SettingsStore(private val context: Context) {
             p[KEY_MIRROR] = next.mirrorText
             p[KEY_BEAUTY_BRIGHTEN] = next.beautyBrighten
             p[KEY_BEAUTY_SMOOTH] = next.beautySmooth
+            p[KEY_ROOT_SILENT_INSTALL] = next.rootSilentInstall
         }
     }
 
@@ -79,5 +84,6 @@ class SettingsStore(private val context: Context) {
         private val KEY_MIRROR = booleanPreferencesKey("mirror_text")
         private val KEY_BEAUTY_BRIGHTEN = floatPreferencesKey("beauty_brighten")
         private val KEY_BEAUTY_SMOOTH = floatPreferencesKey("beauty_smooth")
+        private val KEY_ROOT_SILENT_INSTALL = booleanPreferencesKey("root_silent_install")
     }
 }

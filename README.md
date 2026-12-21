@@ -2,7 +2,7 @@
 
 一个面向**手机口播视频录制**的提词器。录制时，半透明提词层悬浮在你自己的相机画面上方供跟读，**文字只显示在你屏幕上，不会录进视频**；语音识别会监听你的朗读，文稿自动高亮、滚动跟随，帮你避免忘词。
 
-> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.7.0），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
+> 本工程已提供编译好的签名 APK（`release/` 目录下最新文件，当前 v1.8.0），可直接安装；源码也可用 Android Studio 打开重新编译，或执行 `bash skills/build-apk/scripts/build_apk.sh` 一键出包（需 JDK 17+，产物落到 `release/`）。安装新版建议用 `bash skills/build-apk/scripts/install_apk.sh`，遇到旧签名冲突会自动卸载旧包再装。
 >
 > GitHub 仓库：<https://github.com/yegang5211/TelePrompter> · 更新清单：<https://github.com/yegang5211/TelePrompter/releases/latest/download/update.json>
 
@@ -10,7 +10,13 @@
 
 ## 更新日志
 
-### v1.7.0（本次）
+### v1.8.0（本次）
+- **新增 Root 静默安装通道**：
+  - 设置页新增「Root 静默安装（需手机已 root）」开关，默认开启；
+  - 自动下载并校验 APK 后，检测到 root 就通过 `su -c` 执行 `cp → chmod → pm install -r --user <当前用户>` 直接静默安装，不再出现系统安装页确认；
+  - 首次使用会由 Root 管理器弹出授权提示，选择允许后即可自动安装；
+  - 安装完成后应用自动以新版本启动；临时文件 `/data/local/tmp/teleprompter_update.apk` 自动清理；
+  - 未 root、关闭开关或 Root 安装失败时，自动回退到原来的系统安装页流程。
 - **自动检查 + 自动下载 + 自动调起安装**：
   - 应用前台期间每 10 分钟自动检查一次 GitHub 新版本（启动/回到前台也会立即检查）；
   - 发现新版本后**不再询问“是否更新”**，直接自动下载（显示进度）。已下载并校验通过的安装包会复用，不会重复下载；
@@ -145,7 +151,7 @@ TelePrompter/
 ├── signing/
 │   ├── release.jks                     # 发布密钥（勿删：删了新包无法覆盖安装）
 │   └── keystore.properties             # 别名与口令，build_apk.sh 读取
-├── release/                            # 签名好的 APK 产物（当前 v1.7.0）
+├── release/                            # 签名好的 APK 产物（当前 v1.8.0）
 ├── release-notes/                      # 各版本 GitHub Release 更新说明
 ├── skills/build-apk/
 │   ├── SKILL.md                        # 出包流程说明
@@ -181,7 +187,8 @@ TelePrompter/
 ## 五、自动更新说明
 
 - 清单地址（`UpdateManifest.URL`）：`https://github.com/yegang5211/TelePrompter/releases/latest/download/update.json`
-- 应用启动 / 回到前台时检查，前台每 10 分钟再检查一次；发现新版本后自动下载 `apk.url`、校验 `apk.sha256`，下载完成后自动调起系统安装器。Android 系统安装页仍要求用户最后确认一次「安装」（普通应用无法绕过该安全限制；root / Device Owner 除外）。录制页中不会弹出更新，离开录制页后继续。
+- 应用启动 / 回到前台时检查，前台每 10 分钟再检查一次；发现新版本后自动下载 `apk.url`、校验 `apk.sha256`。
+- 安装阶段：设置中「Root 静默安装」开启且检测到 root 时，通过 `su -c "cp ... /data/local/tmp/teleprompter_update.apk && pm install -r --user <userId> ..."` 静默安装并自动重启为新版本；未 root / 关闭 / 失败时回退系统安装页（系统页需用户最后确认一次「安装」）。录制页中不会弹出更新，离开录制页后继续。
 - 发布新版本：
   1. 递增 `app/build.gradle.kts` 的 `versionCode` 和 `versionName`；
   2. 在 `release-notes/v<version>.md` 写更新说明；

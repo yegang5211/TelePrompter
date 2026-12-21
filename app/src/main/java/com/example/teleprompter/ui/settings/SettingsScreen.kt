@@ -125,8 +125,12 @@ fun SettingsScreen(store: SettingsStore, onCheckUpdate: () -> Unit = {}) {
                     Text("检查更新")
                 }
             }
+            SwitchSetting(
+                label = "Root 静默安装（需手机已 root）",
+                checked = settings.rootSilentInstall
+            ) { v -> scope.launch { store.update { it.copy(rootSilentInstall = v) } } }
             Text(
-                "应用在前台时自动检查新版本，发现后自动下载并自动打开系统安装页；Android 系统会要求你最后确认一次「安装」。录制过程中不会弹出更新。",
+                "开启后，自动更新会通过 Root 直接安装新版本，无需系统安装页确认；首次使用会弹出 Root 授权提示，请选择允许。未 root 或关闭此项时自动回退到系统安装页。录制过程中不会弹出更新。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(0.6f),
                 modifier = Modifier.padding(top = 4.dp)
